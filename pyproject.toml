@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pytest-assertion-census"
-version = "0.1.0"
+version = "0.2.0"
 description = "Count the assertions each pytest test actually runs, and list the tests that passed without checking anything"
 readme = "README.md"
 license = { file = "LICENSE" }

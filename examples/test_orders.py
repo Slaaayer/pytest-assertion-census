@@ -15,6 +15,11 @@ def test_cancel_checks_the_order():
     assert ORDERS[1]["status"] == "cancelled"
 
 
+def test_order_is_there():
+    assert ORDERS[1]  # found, but is it the right order?
+    assert "status" in ORDERS[1]
+
+
 def test_cancel_checks_nothing():
     cancel(1)  # the assert was forgotten
 

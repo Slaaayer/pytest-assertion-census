@@ -1,11 +1,16 @@
 # pytest-assertion-census
 
-Count the assertions each pytest test **actually runs**, and list the tests
-that passed without checking anything.
+Count the assertions each pytest test **actually runs**, see what kind of
+thing they check, and list the tests that passed without checking anything.
 
 ```
 ============================ assertion census =============================
 1204 passed tests, 3877 assertions passed
+  2410 value, 312 predicate, 188 non-empty, 701 existence, 266 status
+
+41 passed without comparing anything with an expected value:
+  tests/api/test_users.py::test_create_user   (existence, status)
+  ...
 
 23 passed without running any assertion:
   tests/api/test_export.py::test_export_report
@@ -63,7 +68,11 @@ pytest --census -o enable_assertion_pass_hook=true
 pytest --census                       # summary at the end of the run
 pytest --census -v                    # list every test, no cut at 20
 pytest --census-json census.json      # per-test counts as JSON (implies --census)
+pytest --census-junit --junitxml out.xml   # per-test counts as JUnit properties
+pytest --census-fail-on no-assertion,shallow   # fail the run if a test gets one of these
 ```
+
+`--census-junit`, `--census-json` and `--census-fail-on` each turn on `--census`.
 
 Works with pytest-xdist (`-n auto`): counts are made in the workers and
 reported once.
@@ -72,7 +81,8 @@ reported once.
 
 | Verdict | Meaning |
 |---|---|
-| **counted** | At least one `assert` passed. The number is in the JSON. |
+| **counted** | At least one `assert` passed, and at least one of them compared the result with a value (or called a predicate). |
+| **shallow** | Asserts passed, but they only checked a status, that something exists, that something isn't empty, or a constant. |
 | **no assertion** | Passed, and no `assert` ran. Marked *(has asserts, none ran)* when the test contains `assert` statements that were never reached. |
 | **other checks** | No `assert` ran, but the test checks through calls this version doesn't count yet: `pytest.raises`, `pytest.warns`, `pytest.fail`, unittest's `self.assert*`, mock's `assert_called*`, Playwright's `expect()`, pytest-check. |
 | **not measured** | The test's asserts can't report passes: its module was cached before the setting was on, or pytest doesn't rewrite it. |
@@ -82,18 +92,68 @@ JSON with their outcome, and left out of the summary.
 
 Asserts in fixtures and `conftest.py` count for the test that uses them.
 
+### What kind of thing each assert checks
+
+pytest passes the text of every assert that passes to the plugin, which parses
+it with `ast`:
+
+| Kind | Examples |
+|---|---|
+| **value** | `total == 42`, `len(items) == 3`, `a < b` |
+| **predicate** | `name.startswith("A")`, `all(i.valid for i in items)`, `is_sorted(rows)` |
+| **non-empty** | `len(items) > 0`, `len(items)`, `items != []` |
+| **existence** | `user`, `not errors`, `x is not None`, `"id" in body`, `isinstance(x, dict)` |
+| **status** | anything reading `status_code`, `status` or `ok`: `r.status_code == 200`, `r.ok` |
+| **constant** | no variable at all: `True`, `1 + 1 == 2` |
+| **unparsed** | several statements on one line (`x = 1; assert x`): pytest gives their text together |
+
+`a and b` takes the stronger kind of the two, `a or b` the weaker.
+
+This is a reading of the expression, not of what it means. `order.status == "shipped"`
+is a real value check, but it reads `status` and counts as **status**.
+`assert result == expected` counts as **value** even when `expected` was copied
+from the output it checks.
+
+### JUnit properties
+
+With `--census-junit`, each `<testcase>` of the `--junitxml` report gets:
+
+```xml
+<properties>
+  <property name="census.assertions" value="2" />
+  <property name="census.verdict" value="counted" />
+  <property name="census.value" value="1" />
+  <property name="census.existence" value="1" />
+</properties>
+```
+
+pytest's default JUnit family, `xunit2`, has no properties under `<testcase>`
+in its schema: parsers that ignore the schema read them, but a strict
+validator will refuse them. Use `-o junit_family=xunit1` if yours does.
+
+### Failing the run
+
+`--census-fail-on` takes verdicts separated by commas: `shallow`, `no-assertion`,
+`other-checks`, `not-measured`. If a passed test gets one of them, the run
+exits with code 1 and says why. A run that already fails keeps its own exit
+code.
+
 ### JSON
 
 ```json
 {
   "tool": "pytest-assertion-census",
-  "version": "0.1.0",
-  "summary": {"passed_tests": 3, "assertions": 6, "counted": 1,
-              "no_assertion": 1, "other_checks": 1, "not_measured": 0},
+  "version": "0.2.0",
+  "summary": {"passed_tests": 3, "assertions": 6, "counted": 1, "shallow": 0,
+              "no_assertion": 1, "other_checks": 1, "not_measured": 0,
+              "checks": {"value": 4, "predicate": 0, "non-empty": 0,
+                         "existence": 1, "status": 1, "constant": 0,
+                         "unparsed": 0}},
   "tests": [
     {"nodeid": "tests/test_orders.py::test_cancel", "outcome": "passed",
-     "assertions": 1, "has_assert": true, "measured": true,
-     "other_checks": [], "verdict": "counted"}
+     "assertions": 2, "has_assert": true, "measured": true,
+     "other_checks": [], "checks": {"value": 1, "status": 1},
+     "verdict": "counted"}
   ]
 }
 ```
@@ -111,9 +171,9 @@ Asserts in fixtures and `conftest.py` count for the test that uses them.
   pytest.register_assert_rewrite("tests.pages", "tests.helpers")
   ```
 
-- **It counts checks, it doesn't judge them.** `assert response.status_code == 200`
-  counts as one assertion, as does a full comparison of the response body. A
-  test with many assertions can still check the wrong thing.
+- **It sorts checks, it doesn't judge them.** A **value** check against the
+  wrong expected value still passes as **value**. A test with many value
+  assertions can still check the wrong thing.
 
 ## How it knows a zero is real
 

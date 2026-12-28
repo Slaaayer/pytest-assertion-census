@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+### Added
+- Each passed assert is sorted by what it checks, parsed from its text with
+  `ast`: value, predicate, non-empty, existence, status, constant, unparsed.
+  The summary shows the totals; the JSON has them per test.
+- Verdict **shallow**: asserts passed, but none compared the result with a
+  value or called a predicate. Listed in the summary with what they checked.
+- `--census-junit`: each test's count, verdict and kinds as `<property>`
+  elements in the `--junitxml` report.
+- `--census-fail-on VERDICTS`: exit code 1 when a passed test gets one of the
+  given verdicts (`shallow`, `no-assertion`, `other-checks`, `not-measured`).
+
+### Changed
+- Tests whose asserts only checked a status, existence, non-emptiness or a
+  constant are now **shallow** instead of **counted**.
+- JSON: `summary` gains `shallow` and `checks`; each test gains `checks`.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

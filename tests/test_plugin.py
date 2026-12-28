@@ -94,7 +94,8 @@ def test_lists_the_tests_that_passed_without_an_assertion(pytester):
     pytester.makeini(HOOK_ON)
     pytester.makepyfile("""
         def test_checked():
-            assert 1 + 1 == 2
+            total = 2
+            assert total == 2
 
         def test_no_assert():
             x = 3
@@ -276,24 +277,40 @@ def test_long_lists_are_cut_unless_verbose(pytester):
 
 def test_json_file(pytester):
     pytester.makeini(HOOK_ON)
-    pytester.makepyfile("def test_a():\n    assert 1\n")
+    pytester.makepyfile("""
+        def test_a():
+            total = 2
+            assert total == 2
+            assert total is not None
+    """)
     data = census(pytester)
     assert data["tool"] == "pytest-assertion-census"
     assert data["summary"] == {
         "passed_tests": 1,
-        "assertions": 1,
+        "assertions": 2,
         "counted": 1,
+        "shallow": 0,
         "no_assertion": 0,
         "other_checks": 0,
         "not_measured": 0,
+        "checks": {
+            "value": 1,
+            "predicate": 0,
+            "non-empty": 0,
+            "existence": 1,
+            "status": 0,
+            "constant": 0,
+            "unparsed": 0,
+        },
     }
     assert data["tests"][0] == {
         "nodeid": "test_json_file.py::test_a",
         "outcome": "passed",
-        "assertions": 1,
+        "assertions": 2,
         "has_assert": True,
         "measured": True,
         "other_checks": [],
+        "checks": {"value": 1, "existence": 1},
         "verdict": "counted",
     }
 
@@ -313,3 +330,152 @@ def test_xdist_gives_the_same_counts(pytester):
     assert data["summary"]["assertions"] == 15
     assert data["summary"]["no_assertion"] == 1
     assert data["by_name"]["test_n[5]"]["assertions"] == 5
+
+
+# ── what the assertions check ─────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("expr", "kind"), [
+    ("total == 42", "value"),
+    ("a < b", "value"),
+    ("0 < a < b", "value"),
+    ("len(items) == 3", "value"),
+    ("user.name.startswith('A')", "predicate"),
+    ("all(i.valid for i in items)", "predicate"),
+    ("len(items) > 0", "non-empty"),
+    ("len(items) >= 1", "non-empty"),
+    ("len(items)", "non-empty"),
+    ("items != []", "non-empty"),
+    ("user", "existence"),
+    ("not errors", "existence"),
+    ("user is not None", "existence"),
+    ("'id' in body", "existence"),
+    ("isinstance(body, dict)", "existence"),
+    ("r.status_code == 200", "status"),
+    ("response.ok", "status"),
+    ("True", "constant"),
+    ("1 + 1 == 2", "constant"),
+    ("r.ok and body == {'id': 1}", "value"),
+    ("user or fallback == 3", "existence"),
+    ("(\n    total\n    == 42\n)", "value"),
+    ("'a' in d; assert len(d) > 0", "unparsed"),
+])
+def test_classify(expr, kind):
+    from pytest_assertion_census._strength import classify
+
+    assert classify(expr) == kind
+
+
+def test_shallow_tests_are_listed_with_what_they_checked(pytester):
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("""
+        class Response:
+            status_code = 200
+            body = {"id": 1}
+
+        def test_status_only():
+            r = Response()
+            assert r.status_code == 200
+            assert r.body
+
+        def test_checks_the_body():
+            r = Response()
+            assert r.status_code == 200
+            assert r.body == {"id": 1}
+    """)
+    result = run(pytester, "--census")
+    result.stdout.fnmatch_lines([
+        "2 passed tests, 4 assertions passed",
+        "  1 value, 1 existence, 2 status",
+        "1 passed without comparing anything with an expected value:",
+        "  *::test_status_only   (existence, status)",
+    ])
+    assert "test_checks_the_body" not in result.stdout.str().split("assertion census")[1]
+
+
+def test_asserts_in_one_line_are_counted_but_unparsed(pytester):
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("def test_a():\n    x = 1; assert x; assert x == 1\n")
+    record = census(pytester)["by_name"]["test_a"]
+    assert record["checks"] == {"unparsed": 2}
+    assert record["verdict"] == "counted"
+
+
+# ── JUnit properties ──────────────────────────────────────────────────────────
+
+
+def test_junit_properties(pytester):
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("""
+        def test_a():
+            total = 2
+            assert total == 2
+            assert total
+
+        def test_b():
+            pass
+    """)
+    run(pytester, "--census-junit", "--junitxml", "out.xml").assert_outcomes(passed=2)
+    xml = (pytester.path / "out.xml").read_text()
+    assert '<property name="census.assertions" value="2" />' in xml
+    assert '<property name="census.value" value="1" />' in xml
+    assert '<property name="census.existence" value="1" />' in xml
+    assert '<property name="census.verdict" value="counted" />' in xml
+    assert '<property name="census.verdict" value="no assertion" />' in xml
+
+
+def test_no_junit_properties_without_the_flag(pytester):
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("def test_a():\n    assert 1\n")
+    run(pytester, "--census", "--junitxml", "out.xml").assert_outcomes(passed=1)
+    assert "census." not in (pytester.path / "out.xml").read_text()
+
+
+def test_junit_properties_with_xdist(pytester):
+    pytest.importorskip("xdist")
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("def test_a():\n    x = 1\n    assert x == 1\n")
+    run(pytester, "--census-junit", "--junitxml", "out.xml", "-n", "2")
+    assert '<property name="census.value" value="1" />' in (pytester.path / "out.xml").read_text()
+
+
+# ── failing the run ───────────────────────────────────────────────────────────
+
+
+def test_fail_on_no_assertion(pytester):
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("""
+        def test_checked():
+            x = 1
+            assert x == 1
+
+        def test_empty():
+            pass
+    """)
+    result = run(pytester, "--census-fail-on", "no-assertion")
+    result.assert_outcomes(passed=2)
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(["--census-fail-on: 1 passed tests are no assertion; the run fails."])
+
+
+def test_fail_on_passes_when_no_test_matches(pytester):
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("def test_a():\n    x = 1\n    assert x == 1\n")
+    result = run(pytester, "--census-fail-on", "no-assertion,shallow")
+    assert result.ret == pytest.ExitCode.OK
+    assert "--census-fail-on" not in result.stdout.str()
+
+
+def test_fail_on_keeps_a_failing_run_failing(pytester):
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("def test_a():\n    pass\n\ndef test_b():\n    assert 0\n")
+    result = run(pytester, "--census-fail-on", "no-assertion")
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+
+
+def test_fail_on_unknown_verdict_is_a_usage_error(pytester):
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("def test_a():\n    assert 1\n")
+    result = run(pytester, "--census-fail-on", "nothing")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*unknown verdict nothing*no-assertion*"])
