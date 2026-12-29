@@ -13,6 +13,10 @@ from __future__ import annotations
 import dis
 import inspect
 import opcode
+import os
+import site
+import sys
+import sysconfig
 import types
 from dataclasses import dataclass
 
@@ -88,3 +92,39 @@ def read_test_code(function: object) -> CodeFacts:
         measured=not plain_assert and (hooked or not rewritten),
         other_checks=tuple(sorted(other)),
     )
+
+
+# pytest also rewrites the modules of installed pytest plugins (every module of
+# a distribution with a pytest11 entry point), so the internal asserts of
+# Hypothesis, anyio, ... report passes too, for whichever test is running.
+# Only asserts written outside installed packages belong to the test.
+
+_PASS_CALLER = "_call_assertion_pass"
+# Taken at import: a test may remove or patch sys._getframe while it runs.
+_getframe = getattr(sys, "_getframe", None)
+
+
+def assert_filename() -> str | None:
+    """File of the assert that is reporting a pass, read from the call stack."""
+    if _getframe is None:
+        return None
+    frame = _getframe(1)
+    while frame is not None:
+        if frame.f_code.co_name == _PASS_CALLER and frame.f_back is not None:
+            return frame.f_back.f_code.co_filename
+        frame = frame.f_back
+    return None
+
+
+def installed_dirs() -> tuple[str, ...]:
+    """Directories where installed packages live, for the running interpreter."""
+    paths = sysconfig.get_paths()
+    dirs = {paths["purelib"], paths["platlib"], *site.getsitepackages()}
+    user = site.getusersitepackages()
+    if isinstance(user, str):
+        dirs.add(user)
+    return tuple(os.path.join(os.path.realpath(d), "") for d in dirs if d)
+
+
+def is_installed(filename: str, dirs: tuple[str, ...]) -> bool:
+    return os.path.realpath(filename).startswith(dirs)

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-29
+
+Found by running the census on the test suites of requests, httpx and attrs.
+
+### Fixed
+- Asserts inside installed packages no longer count. pytest rewrites every
+  module of an installed pytest plugin, so the internal asserts of Hypothesis
+  (1.19 million in attrs' suite) and anyio counted for the running test, and
+  a test that asserted nothing but used anyio was reported as counted.
+- A test that removes `sys._getframe` no longer fails because of the plugin.
+
+### Changed
+- `x in {...}` with literal expected values, and a search for text
+  (`"not found" in str(e)`, `expected in r.text`, `"a b" in s`), count as
+  **value** instead of **existence**.
+- **predicate** needs a name that asks a question (`is_*`, `has_*`,
+  `startswith`, `all`, ...); the truth of any other call counts as
+  **existence**. `r.is_redirect` counts as **predicate**.
+- **status** needs the status to be the checked value: `r.status_code == 200`,
+  not `url.path == f"/status/{status_code}"`.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

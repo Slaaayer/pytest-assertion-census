@@ -91,6 +91,9 @@ Only **passed** tests are judged. Failed, skipped and xfailed tests are in the
 JSON with their outcome, and left out of the summary.
 
 Asserts in fixtures and `conftest.py` count for the test that uses them.
+Asserts inside installed packages don't: pytest rewrites installed pytest
+plugins too, so without this filter Hypothesis or anyio would add their own
+internal asserts (over a million in attrs' test suite) to the tests that use them.
 
 ### What kind of thing each assert checks
 
@@ -99,11 +102,11 @@ it with `ast`:
 
 | Kind | Examples |
 |---|---|
-| **value** | `total == 42`, `len(items) == 3`, `a < b` |
-| **predicate** | `name.startswith("A")`, `all(i.valid for i in items)`, `is_sorted(rows)` |
+| **value** | `total == 42`, `len(items) == 3`, `state in {"open", "closed"}`, `"not found" in str(e)` |
+| **predicate** | a call or attribute whose name asks a question: `name.startswith("A")`, `all(...)`, `is_sorted(rows)`, `r.is_redirect` |
 | **non-empty** | `len(items) > 0`, `len(items)`, `items != []` |
-| **existence** | `user`, `not errors`, `x is not None`, `"id" in body`, `isinstance(x, dict)` |
-| **status** | anything reading `status_code`, `status` or `ok`: `r.status_code == 200`, `r.ok` |
+| **existence** | `user`, `not errors`, `x is not None`, `"id" in body`, `isinstance(x, dict)`, the truth of any other call: `next(it)` |
+| **status** | `status_code`, `status` or `ok` is the checked value: `r.status_code == 200`, `not r.ok` |
 | **constant** | no variable at all: `True`, `1 + 1 == 2` |
 | **unparsed** | several statements on one line (`x = 1; assert x`): pytest gives their text together |
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -244,6 +245,54 @@ def test_test_from_a_module_pytest_does_not_rewrite_is_not_measured(pytester):
     assert data["summary"]["no_assertion"] == 0
 
 
+def test_asserts_inside_installed_packages_do_not_count(pytester):
+    # pytest rewrites installed pytest plugins too (Hypothesis, anyio, ...):
+    # their internal asserts would otherwise count for the running test.
+    lib = pytester.mkdir("site-packages")
+    (lib / "fakeplugin.py").write_text("def run():\n    x = 1\n    assert x == 1\n")
+    pytester.makeconftest(f"""
+        import sys
+        import pytest
+
+        sys.path.insert(0, {str(lib)!r})
+        pytest.register_assert_rewrite("fakeplugin")
+
+        def pytest_sessionstart(session):
+            census = session.config.pluginmanager.get_plugin("assertion-census")
+            census.library_dirs = ({os.path.join(os.path.realpath(lib), "")!r},)
+    """)
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("""
+        import fakeplugin
+
+        def test_only_the_library_asserts():
+            fakeplugin.run()
+
+        def test_own_assert():
+            fakeplugin.run()
+            y = 2
+            assert y == 2
+    """)
+    data = census(pytester)
+    assert data["by_name"]["test_only_the_library_asserts"]["verdict"] == "no assertion"
+    assert data["by_name"]["test_own_assert"]["assertions"] == 1
+
+
+def test_a_test_that_removes_sys_getframe_still_passes(pytester):
+    pytester.makeini(HOOK_ON)
+    pytester.makepyfile("""
+        import sys
+
+        def test_a(monkeypatch):
+            monkeypatch.delattr(sys, "_getframe")
+            x = 1
+            assert x == 1
+    """)
+    result = run(pytester, "--census")
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(["1 passed tests, 1 assertions passed"])
+
+
 def test_module_cached_before_the_hook_was_on_is_not_measured(pytester):
     pytester.makepyfile("def test_a():\n    assert 1 + 1 == 2\n")
     run(pytester).assert_outcomes(passed=1)  # caches the rewrite without the hook
@@ -359,6 +408,21 @@ def test_xdist_gives_the_same_counts(pytester):
     ("user or fallback == 3", "existence"),
     ("(\n    total\n    == 42\n)", "value"),
     ("'a' in d; assert len(d) > 0", "unparsed"),
+    ("state in {'open', 'closed'}", "value"),
+    ("not r.ok", "status"),
+    ("not is_valid_cidr(value)", "predicate"),
+    ("r.history[0].is_redirect", "predicate"),
+    ("inspect.isabstract(C)", "predicate"),
+    ("next(iter(r))", "existence"),
+    ("hash(C(1))", "existence"),
+    ("200 == r.status_code", "status"),
+    ("exc.request.url.path == f'/status/{status_code}'", "value"),
+    ("'not found' in str(exc_info.value)", "value"),
+    ("'username=\"Mufasa\"' in headers['Authorization']", "value"),
+    ("b'Authorization:' not in raw", "value"),
+    ("expected in r.text", "value"),
+    ("'Content-Length' in r.headers", "existence"),
+    ("'Cookie' in r.json()['headers']", "existence"),
 ])
 def test_classify(expr, kind):
     from pytest_assertion_census._strength import classify

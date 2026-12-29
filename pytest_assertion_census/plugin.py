@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from . import __version__
-from ._inspect import read_test_code
+from ._inspect import assert_filename, installed_dirs, is_installed, read_test_code
 from ._strength import CATEGORIES, SHALLOW, classify
 
 REPORT_ATTR = "assertion_census"
@@ -109,6 +109,9 @@ class Census:
         self.fail_on = fail_on
         self.failing: list[Record] = []
         self.counts: dict[str, Counter[str]] = {}
+        self.library_dirs = installed_dirs()
+        """Asserts in files under these directories are not the test's: not counted."""
+        self._files: dict[str, bool] = {}
         self.outcomes: dict[str, str] = {}
         self.records: dict[str, Record] = {}
 
@@ -116,7 +119,17 @@ class Census:
 
     @pytest.hookimpl
     def pytest_assertion_pass(self, item: pytest.Item, orig: str) -> None:
+        filename = assert_filename()
+        # Tests run from an installed package (--pyargs) keep every assert.
+        if filename is not None and self._installed(filename) and not self._installed(str(item.path)):
+            return
         self.counts.setdefault(item.nodeid, Counter())[classify(orig)] += 1
+
+    def _installed(self, filename: str) -> bool:
+        known = self._files.get(filename)
+        if known is None:
+            known = self._files[filename] = is_installed(filename, self.library_dirs)
+        return known
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_makereport(self, item: pytest.Item, call: pytest.CallInfo):

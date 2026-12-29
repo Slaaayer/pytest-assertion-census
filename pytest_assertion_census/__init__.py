@@ -1,3 +1,3 @@
 """Count the assertions each pytest test actually runs."""
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
